@@ -97,7 +97,7 @@ elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86" OR CMAKE_ANDROID_ARCH_ABI STREQUAL 
     FetchContent_Declare(
             funchook
             GIT_REPOSITORY https://github.com/kubo/funchook.git
-            GIT_TAG v2.0.0
+            GIT_TAG b4991704add411ecbc492dae020f375124d51f45
             EXCLUDE_FROM_ALL
     )
     set(FUNCHOOK_BUILD_SHARED OFF CACHE BOOL "Disable funchook shared lib" FORCE)
