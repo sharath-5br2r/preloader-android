@@ -3,7 +3,11 @@
 #include <set>
 #include <unordered_map>
 
+#if defined(__arm__) || defined(__aarch64__)
 #include "pl/Gloss.h"
+#else
+#include "dobby.h"
+#endif
 #include "pl/memory/Hook.hpp"
 
 namespace pl::memory {
@@ -26,19 +30,30 @@ struct HookData {
   FuncPtr target{};
   FuncPtr origin{};
   FuncPtr start{};
+#if defined(__arm__) || defined(__aarch64__)
   GHook glossHandle{};
+#else
+  bool dobbyHooked{false};
+#endif
   int counter{};
   std::set<HookElement> chain;
 
   ~HookData() {
+#if defined(__arm__) || defined(__aarch64__)
     if (glossHandle) {
       GlossHookDelete(glossHandle);
     }
+#else
+    if (dobbyHooked) {
+      DobbyDestroy(reinterpret_cast<void *>(target));
+    }
+#endif
   }
 
   int nextId() noexcept { return ++counter; }
 
   void rebuildChain() {
+#if defined(__arm__) || defined(__aarch64__)
     FuncPtr *prev = nullptr;
     for (auto &e : chain) {
       if (!prev) {
@@ -60,6 +75,38 @@ struct HookData {
     if (glossHandle) {
       GlossHookReplaceNewFunc(glossHandle, start);
     }
+#else
+    if (dobbyHooked) {
+      DobbyDestroy(reinterpret_cast<void *>(target));
+      dobbyHooked = false;
+    }
+
+    if (chain.empty()) {
+      start = origin;
+      return;
+    }
+
+    FuncPtr *prev = nullptr;
+    for (auto &e : chain) {
+      if (!prev) {
+        start = e.detour;
+        prev = e.originalFunc;
+      } else {
+        *prev = e.detour;
+        prev = e.originalFunc;
+      }
+    }
+
+    origin = target;
+    if (DobbyHook(reinterpret_cast<void *>(target),
+                  reinterpret_cast<void *>(start),
+                  reinterpret_cast<void **>(&origin)) == 0) {
+      dobbyHooked = true;
+    }
+    if (prev) {
+      *prev = origin;
+    }
+#endif
   }
 };
 
@@ -76,11 +123,13 @@ int hook(FuncPtr target, FuncPtr detour, FuncPtr *original,
     return -1;
   }
 
+#if defined(__arm__) || defined(__aarch64__)
   static bool inited = false;
   if (!inited) {
     GlossInit(true);
     inited = true;
   }
+#endif
 
   std::lock_guard<std::mutex> lock(mtx);
   auto &map = hooks();
@@ -98,6 +147,7 @@ int hook(FuncPtr target, FuncPtr detour, FuncPtr *original,
   h->target = target;
   h->origin = target;
 
+#if defined(__arm__) || defined(__aarch64__)
   h->glossHandle = GlossHook(reinterpret_cast<void *>(target),
                              reinterpret_cast<void *>(detour),
                              reinterpret_cast<void **>(&h->origin));
@@ -107,6 +157,13 @@ int hook(FuncPtr target, FuncPtr detour, FuncPtr *original,
 
   h->chain.insert({detour, original, static_cast<int>(priority), h->nextId()});
   h->rebuildChain();
+#else
+  h->chain.insert({detour, original, static_cast<int>(priority), h->nextId()});
+  h->rebuildChain();
+  if (!h->dobbyHooked) {
+    return -1;
+  }
+#endif
   map[target] = h;
   return 0;
 }

@@ -5,16 +5,138 @@
 #include <mutex>
 #include <string>
 
+#if defined(__arm__) || defined(__aarch64__)
 #include "pl/Gloss.h"
+#else
+#include <cstdio>
+#include <elf.h>
+#include <link.h>
+#include <vector>
+#endif
 
 namespace pl::memory {
 namespace {
 
+#if defined(__arm__) || defined(__aarch64__)
 std::once_flag glossInitOnce;
 
 void ensureGlossInitialized() {
   std::call_once(glossInitOnce, [] { GlossInit(true); });
 }
+
+uintptr_t getLibSection(const char *libName, const char *secName,
+                        size_t *secSize) {
+  ensureGlossInitialized();
+  return GlossGetLibSection(libName, secName, secSize);
+}
+#else
+struct LibMatch {
+  std::string_view target;
+  uintptr_t loadBias = 0;
+  std::string path;
+  bool found = false;
+};
+
+int findLibCallback(struct dl_phdr_info *info, size_t /*size*/, void *data) {
+  auto *match = static_cast<LibMatch *>(data);
+  if (!info || !info->dlpi_name || !info->dlpi_name[0]) {
+    return 0;
+  }
+
+  std::string_view name(info->dlpi_name);
+  bool matched = (name == match->target);
+  if (!matched && name.size() > match->target.size()) {
+    const size_t pos = name.size() - match->target.size();
+    matched = (name[pos - 1] == '/' && name.substr(pos) == match->target);
+  }
+  if (!matched) {
+    return 0;
+  }
+
+  match->loadBias = static_cast<uintptr_t>(info->dlpi_addr);
+  match->path = std::string(name);
+  match->found = true;
+  return 1;
+}
+
+uintptr_t getLibSection(const char *libName, const char *secName,
+                        size_t *secSize) {
+  if (secSize) {
+    *secSize = 0;
+  }
+  if (!libName || !secName || !libName[0] || !secName[0]) {
+    return 0;
+  }
+
+  LibMatch match{libName};
+  dl_iterate_phdr(findLibCallback, &match);
+  if (!match.found || match.path.empty()) {
+    return 0;
+  }
+
+  std::FILE *fp = std::fopen(match.path.c_str(), "rb");
+  if (!fp) {
+    return 0;
+  }
+
+  ElfW(Ehdr) ehdr{};
+  const bool headerOk = std::fread(&ehdr, sizeof(ehdr), 1, fp) == 1 &&
+                        ehdr.e_ident[EI_MAG0] == ELFMAG0 &&
+                        ehdr.e_ident[EI_MAG1] == ELFMAG1 &&
+                        ehdr.e_ident[EI_MAG2] == ELFMAG2 &&
+                        ehdr.e_ident[EI_MAG3] == ELFMAG3 &&
+                        ehdr.e_shoff != 0 && ehdr.e_shnum > 0 &&
+                        ehdr.e_shentsize == sizeof(ElfW(Shdr)) &&
+                        ehdr.e_shstrndx < ehdr.e_shnum;
+  if (!headerOk) {
+    std::fclose(fp);
+    return 0;
+  }
+
+  if (std::fseek(fp, static_cast<long>(ehdr.e_shoff), SEEK_SET) != 0) {
+    std::fclose(fp);
+    return 0;
+  }
+
+  std::vector<ElfW(Shdr)> shdrs(ehdr.e_shnum);
+  if (std::fread(shdrs.data(), sizeof(ElfW(Shdr)), ehdr.e_shnum, fp) !=
+      ehdr.e_shnum) {
+    std::fclose(fp);
+    return 0;
+  }
+
+  const ElfW(Shdr) &strShdr = shdrs[ehdr.e_shstrndx];
+  if (strShdr.sh_size == 0 ||
+      strShdr.sh_size > std::numeric_limits<size_t>::max() - 1) {
+    std::fclose(fp);
+    return 0;
+  }
+
+  std::vector<char> shstrtab(static_cast<size_t>(strShdr.sh_size) + 1, '\0');
+  if (std::fseek(fp, static_cast<long>(strShdr.sh_offset), SEEK_SET) != 0 ||
+      std::fread(shstrtab.data(), 1, static_cast<size_t>(strShdr.sh_size),
+                 fp) != static_cast<size_t>(strShdr.sh_size)) {
+    std::fclose(fp);
+    return 0;
+  }
+  std::fclose(fp);
+
+  for (const auto &shdr : shdrs) {
+    if (shdr.sh_name >= shstrtab.size()) {
+      continue;
+    }
+    const char *name = shstrtab.data() + shdr.sh_name;
+    if (std::strcmp(name, secName) == 0) {
+      if (secSize) {
+        *secSize = static_cast<size_t>(shdr.sh_size);
+      }
+      return match.loadBias + static_cast<uintptr_t>(shdr.sh_addr);
+    }
+  }
+
+  return 0;
+}
+#endif
 
 std::string_view normalizeTypeInfoName(std::string_view typeInfoName) {
   constexpr std::string_view kTypeInfoNamePrefix = "_ZTS";
@@ -148,11 +270,9 @@ uintptr_t resolveVtableFunction(std::string_view typeInfoName, size_t slot,
   const std::string name(normalizedName);
   const std::string module(moduleName);
 
-  ensureGlossInitialized();
-
   size_t rodataSize = 0;
   const uintptr_t rodata =
-      GlossGetLibSection(module.c_str(), ".rodata", &rodataSize);
+      getLibSection(module.c_str(), ".rodata", &rodataSize);
   if (!rodata || rodataSize == 0) {
     return 0;
   }
@@ -165,7 +285,7 @@ uintptr_t resolveVtableFunction(std::string_view typeInfoName, size_t slot,
 
   size_t dataRelRoSize = 0;
   const uintptr_t dataRelRo =
-      GlossGetLibSection(module.c_str(), ".data.rel.ro", &dataRelRoSize);
+      getLibSection(module.c_str(), ".data.rel.ro", &dataRelRoSize);
   if (!dataRelRo || dataRelRoSize == 0) {
     return 0;
   }

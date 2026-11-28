@@ -93,22 +93,42 @@ if(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
     set(GLOSSHOOK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lib/ARM/libGlossHook.a")
 elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
     set(GLOSSHOOK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lib/ARM64/libGlossHook.a")
+elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86" OR CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
+    FetchContent_Declare(
+            dobby
+            GIT_REPOSITORY https://github.com/jmpews/Dobby.git
+            GIT_TAG master
+            EXCLUDE_FROM_ALL
+    )
+    set(DOBBY_DEBUG OFF CACHE BOOL "Disable Dobby debug logging" FORCE)
+    set(Plugin.SymbolResolver OFF CACHE BOOL "Disable Dobby symbol resolver" FORCE)
+    set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "Disable Dobby examples" FORCE)
+    set(DOBBY_BUILD_TEST OFF CACHE BOOL "Disable Dobby tests" FORCE)
+    set(_preloader_dobby_shared ${BUILD_SHARED_LIBS})
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_MakeAvailable(dobby)
+    set(BUILD_SHARED_LIBS ${_preloader_dobby_shared})
 else()
     message(FATAL_ERROR
             "Unsupported Android ABI for preloader: ${CMAKE_ANDROID_ARCH_ABI}")
 endif()
 
-if(NOT EXISTS "${GLOSSHOOK_PATH}")
-    message(FATAL_ERROR
-            "GlossHook static library not found for ${CMAKE_ANDROID_ARCH_ABI}: "
-            "${GLOSSHOOK_PATH}")
+if(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a" OR CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+    if(NOT EXISTS "${GLOSSHOOK_PATH}")
+        message(FATAL_ERROR
+                "GlossHook static library not found for ${CMAKE_ANDROID_ARCH_ABI}: "
+                "${GLOSSHOOK_PATH}")
+    endif()
+    set(PRELOADER_HOOK_LIBS "${GLOSSHOOK_PATH}")
+else()
+    set(PRELOADER_HOOK_LIBS dobby_static)
 endif()
 
 target_link_libraries(preloader
         PUBLIC
         fmt::fmt
         PRIVATE
-        ${GLOSSHOOK_PATH}
+        ${PRELOADER_HOOK_LIBS}
         ${log-lib}
         ${android-lib}
         ${egl-lib}
