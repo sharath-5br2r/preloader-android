@@ -95,19 +95,20 @@ elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
     set(GLOSSHOOK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lib/ARM64/libGlossHook.a")
 elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86" OR CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
     FetchContent_Declare(
-            dobby
-            GIT_REPOSITORY https://github.com/jmpews/Dobby.git
-            GIT_TAG master
+            funchook
+            GIT_REPOSITORY https://github.com/kubo/funchook.git
+            GIT_TAG v2.0.0
             EXCLUDE_FROM_ALL
     )
-    set(DOBBY_DEBUG OFF CACHE BOOL "Disable Dobby debug logging" FORCE)
-    set(Plugin.SymbolResolver OFF CACHE BOOL "Disable Dobby symbol resolver" FORCE)
-    set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "Disable Dobby examples" FORCE)
-    set(DOBBY_BUILD_TEST OFF CACHE BOOL "Disable Dobby tests" FORCE)
-    set(_preloader_dobby_shared ${BUILD_SHARED_LIBS})
+    set(FUNCHOOK_BUILD_SHARED OFF CACHE BOOL "Disable funchook shared lib" FORCE)
+    set(FUNCHOOK_BUILD_STATIC ON CACHE BOOL "Enable funchook static lib" FORCE)
+    set(FUNCHOOK_BUILD_TESTS OFF CACHE BOOL "Disable funchook tests" FORCE)
+    set(FUNCHOOK_INSTALL OFF CACHE BOOL "Disable funchook install" FORCE)
+    set(FUNCHOOK_CPU x86 CACHE STRING "Target CPU for funchook" FORCE)
+    set(_preloader_funchook_shared ${BUILD_SHARED_LIBS})
     set(BUILD_SHARED_LIBS OFF)
-    FetchContent_MakeAvailable(dobby)
-    set(BUILD_SHARED_LIBS ${_preloader_dobby_shared})
+    FetchContent_MakeAvailable(funchook)
+    set(BUILD_SHARED_LIBS ${_preloader_funchook_shared})
 else()
     message(FATAL_ERROR
             "Unsupported Android ABI for preloader: ${CMAKE_ANDROID_ARCH_ABI}")
@@ -121,7 +122,7 @@ if(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a" OR CMAKE_ANDROID_ARCH_ABI STREQ
     endif()
     set(PRELOADER_HOOK_LIBS "${GLOSSHOOK_PATH}")
 else()
-    set(PRELOADER_HOOK_LIBS dobby_static)
+    set(PRELOADER_HOOK_LIBS funchook-static)
 endif()
 
 target_link_libraries(preloader

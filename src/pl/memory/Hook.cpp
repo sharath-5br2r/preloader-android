@@ -6,7 +6,7 @@
 #if defined(__arm__) || defined(__aarch64__)
 #include "pl/Gloss.h"
 #else
-#include "dobby.h"
+#include "funchook.h"
 #endif
 #include "pl/memory/Hook.hpp"
 
@@ -33,7 +33,7 @@ struct HookData {
 #if defined(__arm__) || defined(__aarch64__)
   GHook glossHandle{};
 #else
-  bool dobbyHooked{false};
+  funchook_t *funchookHandle{nullptr};
 #endif
   int counter{};
   std::set<HookElement> chain;
@@ -44,8 +44,9 @@ struct HookData {
       GlossHookDelete(glossHandle);
     }
 #else
-    if (dobbyHooked) {
-      DobbyDestroy(reinterpret_cast<void *>(target));
+    if (funchookHandle) {
+      funchook_uninstall(funchookHandle, 0);
+      funchook_destroy(funchookHandle);
     }
 #endif
   }
@@ -76,9 +77,10 @@ struct HookData {
       GlossHookReplaceNewFunc(glossHandle, start);
     }
 #else
-    if (dobbyHooked) {
-      DobbyDestroy(reinterpret_cast<void *>(target));
-      dobbyHooked = false;
+    if (funchookHandle) {
+      funchook_uninstall(funchookHandle, 0);
+      funchook_destroy(funchookHandle);
+      funchookHandle = nullptr;
     }
 
     if (chain.empty()) {
@@ -97,11 +99,19 @@ struct HookData {
       }
     }
 
-    origin = target;
-    if (DobbyHook(reinterpret_cast<void *>(target),
-                  reinterpret_cast<void *>(start),
-                  reinterpret_cast<void **>(&origin)) == 0) {
-      dobbyHooked = true;
+    void *origPtr = reinterpret_cast<void *>(target);
+    funchook_t *fh = funchook_create();
+    if (fh) {
+      if (funchook_prepare(fh, &origPtr, reinterpret_cast<void *>(start)) == 0 &&
+          funchook_install(fh, 0) == 0) {
+        origin = reinterpret_cast<FuncPtr>(origPtr);
+        funchookHandle = fh;
+      } else {
+        funchook_destroy(fh);
+        origin = target;
+      }
+    } else {
+      origin = target;
     }
     if (prev) {
       *prev = origin;
@@ -160,7 +170,7 @@ int hook(FuncPtr target, FuncPtr detour, FuncPtr *original,
 #else
   h->chain.insert({detour, original, static_cast<int>(priority), h->nextId()});
   h->rebuildChain();
-  if (!h->dobbyHooked) {
+  if (!h->funchookHandle) {
     return -1;
   }
 #endif
